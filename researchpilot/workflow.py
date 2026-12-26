@@ -163,7 +163,7 @@ class StudyWorkflow:
         self.step("paper_analysis", f"Paper Analysis 正在逐篇提取：{paper.title[:75]}")
         payload = {"question": self.request.question, "paper": paper.model_dump(), "evidence": model_evidence(state["paper_evidence"]),
                    "feedback": as_dict(state["paper_audit"].issues)}
-        analysis = await self.model.ask("Paper Analysis", "提取能回答问题的原文信息。每条方法或发现都需引用能直接支持它的片段。实验条目需同时引用实验条件和结果的原文，保留原始值与单位，按实验组区分。保留论文对推测的限定语，缺失信息不要补写。",
+        analysis = await self.model.ask("Paper Analysis", "提取能回答问题的原文信息。每条可由原文支持的方法或发现写入 claims 并引用证据。明确给出的数值写入 experiments，保留原始值与单位，按实验组区分，缺失信息不要推断。每条实验引用能支持条件和结果的片段。",
                                         payload, Analysis)
         return {"paper_analysis": analysis}
 
