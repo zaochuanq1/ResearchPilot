@@ -16,6 +16,12 @@ Copy-Item .env.example .env
 
 模型须支持兼容的 `POST /chat/completions` 和 JSON 对象输出。可将模型服务配置为本地地址。若使用远程模型，所选论文的相关片段和研究问题会发给该模型服务。可选语义检索支持兼容的 `/embeddings` 接口，不配置时使用 BM25。
 
+已有 llama.cpp 与 GGUF 权重时，可让启动脚本同时管理本机模型服务：
+
+```powershell
+.\start.ps1 -LlamaServer 'C:\path\llama-server.exe' -ModelPath 'C:\path\model.gguf'
+```
+
 ## 从现有 PDF 开始
 
 构建完成后，可导入已有 PDF，勾选论文，填入研究问题并开始。证据按钮对应可打开的原始 PDF 页码。没有可提取文字的扫描件会提示先 OCR。

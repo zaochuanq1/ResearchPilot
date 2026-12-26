@@ -159,7 +159,7 @@ class ToolRouter:
                              authors=item.get("authors") or []) for item in items[:limit] if isinstance(item, dict) and item.get("title")]
 
 
-OPEN_PDF_DOMAINS = ("arxiv.org", "europepmc.org", "ncbi.nlm.nih.gov", "plos.org", "biorxiv.org", "zenodo.org", "mdpi.com")
+OPEN_PDF_DOMAINS = ("arxiv.org", "europepmc.org", "ncbi.nlm.nih.gov", "plos.org", "biorxiv.org", "zenodo.org", "mdpi.com", "osti.gov")
 
 
 def open_pdf_url(url: str) -> bool:

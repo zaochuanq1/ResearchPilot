@@ -166,14 +166,14 @@ class StudyWorkflow:
         self.step("method_data", "Method & Data 正在回到原文核对实验组、数值与单位。")
         analysis, evidence = state["paper_analysis"], state["paper_evidence"]
         audit = await self.model.ask("Method & Data", "逐项核对实验方法、组别、数值、单位和归属。报告找不到证据或行列对应错误。",
-                                     {"analysis": analysis.model_dump(), "evidence": as_dict(evidence)}, Audit)
+                                     {"question": self.request.question, "analysis": analysis.model_dump(), "evidence": as_dict(evidence)}, Audit)
         return {"method_audit": reconcile(audit, analysis, evidence, "paper_analysis")}
 
     async def paper_review(self, state: WorkState) -> dict:
         self.step("paper_review", "独立 Reviewer 正在验收单篇分析。")
         analysis, evidence = state["paper_analysis"], state["paper_evidence"]
-        audit = await self.model.ask("Reviewer（单篇）", "独立检查引用、结论和实验数据，逐项核对原文证据，定位错误到作者。",
-                                     {"analysis": analysis.model_dump(), "evidence": as_dict(evidence),
+        audit = await self.model.ask("Reviewer（单篇）", "独立检查引用、结论和实验数据，逐项核对原文证据，定位错误到作者。若任务明确是虚构样本测试，检查提取是否忠实于样本，并保留其虚构性质。",
+                                     {"question": self.request.question, "analysis": analysis.model_dump(), "evidence": as_dict(evidence),
                                       "method_check": state["method_audit"].model_dump()}, Audit)
         audit = reconcile(audit, analysis, evidence, "paper_analysis")
         if state["method_audit"].issues:
