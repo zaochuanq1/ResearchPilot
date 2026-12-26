@@ -42,6 +42,10 @@ def as_dict(items):
     return [item.model_dump(mode="json") for item in items]
 
 
+def model_evidence(fragments: list[Fragment]) -> list[dict]:
+    return [fragment.model_dump(include={"id", "page", "section", "kind", "text"}) for fragment in fragments]
+
+
 def invalid_ids(value: Any, evidence: list[Fragment]) -> set[str]:
     valid = {item.id for item in evidence}
     def scan(item: Any) -> set[str]:
@@ -83,7 +87,7 @@ class StudyWorkflow:
 
     async def plan(self, _: WorkState) -> dict:
         self.step("planner", "Planner 正在整理研究问题与检索范围。")
-        plan = await self.model.ask("Planner", "拆分研究问题，输出不超过三条检索词或检索式及纳入标准。",
+        plan = await self.model.ask("Planner", "拆分研究问题，输出不超过三条检索词或检索式及纳入标准。至少给出一条英文检索词，保留原始专业缩写。",
                                     self.request.model_dump(), Plan)
         self.store.update_study(self.study_id, plan=plan.model_dump())
         return {"plan": plan}
@@ -146,19 +150,20 @@ class StudyWorkflow:
     async def paper_start(self, state: WorkState) -> dict:
         paper = state["papers"][state["paper_index"]]
         self.step("research_analysis", f"Research Analysis 正在为 {paper.title[:80]} 准备证据。")
-        queries = [self.request.question, *state["plan"].questions[:3], "Methods Results table methods conditions pH 去除率 实验 方法 结果"]
+        plan = state["plan"]
+        queries = dict.fromkeys([self.request.question, *plan.queries[:3], "Methods Results experiment table conditions 实验 方法 结果"])
         evidence = {}
-        for query in queries:
-            for fragment in await self.retriever.find(query, [paper.id], limit=5):
+        for query in (query.strip() for query in queries if query.strip()):
+            for fragment in await self.retriever.find(query, [paper.id], limit=4):
                 evidence.setdefault(fragment.id, fragment)
         return {"paper_evidence": list(evidence.values()), "paper_version": 0, "paper_audit": Audit(approved=True, issues=[])}
 
     async def analyze(self, state: WorkState) -> dict:
         paper = state["papers"][state["paper_index"]]
         self.step("paper_analysis", f"Paper Analysis 正在逐篇提取：{paper.title[:75]}")
-        payload = {"question": self.request.question, "paper": paper.model_dump(), "evidence": as_dict(state["paper_evidence"]),
+        payload = {"question": self.request.question, "paper": paper.model_dump(), "evidence": model_evidence(state["paper_evidence"]),
                    "feedback": as_dict(state["paper_audit"].issues)}
-        analysis = await self.model.ask("Paper Analysis", "提取背景、方法、实验条件、结果和局限。数值保留原始值与单位，按实验组区分，缺失信息不要推断。",
+        analysis = await self.model.ask("Paper Analysis", "提取能回答问题的原文信息。每条可由原文支持的方法或发现写入 claims 并引用证据。明确给出的数值写入 experiments，保留原始值与单位，按实验组区分，缺失信息不要推断。",
                                         payload, Analysis)
         return {"paper_analysis": analysis}
 
@@ -166,18 +171,23 @@ class StudyWorkflow:
         self.step("method_data", "Method & Data 正在回到原文核对实验组、数值与单位。")
         analysis, evidence = state["paper_analysis"], state["paper_evidence"]
         audit = await self.model.ask("Method & Data", "逐项核对实验方法、组别、数值、单位和归属。报告找不到证据或行列对应错误。",
-                                     {"question": self.request.question, "analysis": analysis.model_dump(), "evidence": as_dict(evidence)}, Audit)
+                                     {"question": self.request.question, "analysis": analysis.model_dump(), "evidence": model_evidence(evidence)}, Audit)
         return {"method_audit": reconcile(audit, analysis, evidence, "paper_analysis")}
 
     async def paper_review(self, state: WorkState) -> dict:
         self.step("paper_review", "独立 Reviewer 正在验收单篇分析。")
         analysis, evidence = state["paper_analysis"], state["paper_evidence"]
         audit = await self.model.ask("Reviewer（单篇）", "独立检查引用、结论和实验数据，逐项核对原文证据，定位错误到作者。若任务明确是虚构样本测试，检查提取是否忠实于样本，并保留其虚构性质。",
-                                     {"question": self.request.question, "analysis": analysis.model_dump(), "evidence": as_dict(evidence),
+                                     {"question": self.request.question, "analysis": analysis.model_dump(), "evidence": model_evidence(evidence),
                                       "method_check": state["method_audit"].model_dump()}, Audit)
         audit = reconcile(audit, analysis, evidence, "paper_analysis")
+        if not any(claim.text.strip() for claim in analysis.claims) and not any(
+            experiment.metric.strip() and experiment.value.strip() for experiment in analysis.experiments
+        ):
+            audit.issues.append(Issue(reason="缺少带原文引用的方法、发现或实验数据，无法验收单篇分析。", target="paper_analysis"))
         if state["method_audit"].issues:
             audit = Audit(approved=False, issues=list({(issue.reason, issue.target): issue for issue in state["method_audit"].issues + audit.issues}.values()))
+        audit.approved = audit.approved and not audit.issues
         paper = state["papers"][state["paper_index"]]
         log = state["audit_log"] + [{"phase": "paper", "paper_id": paper.id, "attempt": state["paper_version"] + 1, **audit.model_dump()}]
         self.store.update_study(self.study_id, audit_log=log)
@@ -206,7 +216,7 @@ class StudyWorkflow:
         evidence = state["cross_evidence"]
         return {"question": self.request.question, "coverage": state["coverage"],
                 "analyses": [row for row in state["paper_analyses"] if row["approved"]],
-                "evidence": as_dict(evidence), "feedback": as_dict(state["report_audit"].issues) if "report_audit" in state else []}
+                "evidence": model_evidence(evidence), "feedback": as_dict(state["report_audit"].issues) if "report_audit" in state else []}
 
     async def comparison(self, state: WorkState) -> dict:
         self.step("comparison", "Comparison 正在对齐实验条件和结果。")
@@ -234,6 +244,8 @@ class StudyWorkflow:
                                      {**self.cross_payload(state), "report": report.model_dump(),
                                       "comparison": comparison.model_dump(), "gaps": gaps.model_dump()}, Audit)
         audit = reconcile(audit, report, evidence, "synthesis")
+        if not any(claim.text.strip() for claim in report.conclusions):
+            audit.issues.append(Issue(reason="综合报告缺少带原文引用的有效结论。", target="synthesis"))
         if invalid_ids(comparison, evidence):
             audit.issues.append(Issue(reason="比较矩阵存在不属于本次证据的引用。", target="comparison"))
         if invalid_ids(gaps, evidence):

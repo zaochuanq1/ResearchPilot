@@ -57,6 +57,21 @@ class TestRouter:
         return [paper_record(provider, "result-1", "Record without full text", doi="10.1234/example")]
 
 
+class EmptyOutputModel(TestModel):
+    def __init__(self, empty_type):
+        super().__init__()
+        self.empty_type = empty_type
+
+    async def ask(self, role, instruction, payload, response_type):
+        if response_type is Audit:
+            return Audit(approved=True, issues=[])
+        if response_type is Analysis and self.empty_type is Analysis:
+            return Analysis(background="", methods="", claims=[], experiments=[], limitations=[])
+        if response_type is Report and self.empty_type is Report:
+            return Report(title="Empty report", scope="", conclusions=[], limitations=[])
+        return await super().ask(role, instruction, payload, response_type)
+
+
 class WorkbenchTest(unittest.TestCase):
     def wait_study(self, client, study_id):
         for _ in range(100):
@@ -103,6 +118,19 @@ class WorkbenchTest(unittest.TestCase):
                 self.assertEqual(study["status"], "needs_full_text")
                 self.assertEqual(study["result"]["papers"][0]["full_text"], "unavailable")
                 self.assertNotIn("report", study["result"])
+
+    def test_empty_analysis_or_report_cannot_pass_review(self):
+        for empty_type, phase in [(Analysis, "paper"), (Report, "final")]:
+            with self.subTest(phase=phase), tempfile.TemporaryDirectory() as folder:
+                app = create_app(Settings(Path(folder)), model=EmptyOutputModel(empty_type))
+                with TestClient(app) as client:
+                    upload = client.post("/api/papers", files={"file": ("sample.pdf", sample_pdf("G1 pH 7: Removal 50%"), "application/pdf")})
+                    response = client.post("/api/studies", json={"question": "Check the pH 7 result.", "paper_ids": [upload.json()["id"]]})
+                    study = self.wait_study(client, response.json()["id"])
+                    self.assertEqual(study["status"], "review_failed")
+                    attempts = [item for item in study["result"]["audit_log"] if item["phase"] == phase]
+                    self.assertEqual(len(attempts), 3)
+                    self.assertTrue(all(not attempt["approved"] and attempt["issues"] for attempt in attempts))
 
     def test_recover_preserves_existing_artifacts(self):
         with tempfile.TemporaryDirectory() as folder:
