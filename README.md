@@ -63,6 +63,8 @@ MCP 接入使用 Streamable HTTP。配置 `RESEARCHPILOT_MCP_URL`、`RESEARCHPIL
 
 自动下载仅尝试白名单学术来源提供的开放 PDF。仅有元数据或全文获取失败的结果保留在检索记录中。ScienceDirect API 权限和知网 MCP 实际接入需要对应账号及服务，浏览器通道依赖页面结构与访问状态。
 
+已实测本机 OpenAlex 检索和 OSTI 开放 PDF 导入。MCP 的工具发现和调用使用独立本地测试服务验证。本次 ScienceDirect 网页检索返回 HTTP 403，可配置具备权限的官方 API 或自行导入 PDF。
+
 ## 本地验证
 
 ```powershell
@@ -70,6 +72,6 @@ MCP 接入使用 Streamable HTTP。配置 `RESEARCHPILOT_MCP_URL`、`RESEARCHPIL
 pnpm --dir frontend build
 ```
 
-自动化后端检查使用确定性模型替身，覆盖证据范围隔离、错误数据返工、无效引用拦截、仅元数据、中断保留和 DOI 去重。模型生成与审核仍可能出错，正式引用前应核对原文。
+自动化后端检查使用确定性模型替身，覆盖证据范围隔离、错误数据返工、无效引用与空结果拦截、仅元数据、中断保留和 DOI 去重。模型生成与审核仍可能出错，正式引用前应核对原文。
 
 可配置项见 `.env.example`。环境配置、用户论文、私有任务数据和模型权重都不进入版本控制。
