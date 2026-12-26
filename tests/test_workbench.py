@@ -72,6 +72,14 @@ class EmptyOutputModel(TestModel):
         return await super().ask(role, instruction, payload, response_type)
 
 
+class ComparisonModel(TestModel):
+    async def ask(self, role, instruction, payload, response_type):
+        if response_type is Comparison:
+            findings = [row["analysis"]["claims"][0] for row in payload["analyses"]]
+            return Comparison(rows=[{"topic": "pH", "findings": findings, "comparability": "Same pH"}])
+        return await super().ask(role, instruction, payload, response_type)
+
+
 class WorkbenchTest(unittest.TestCase):
     def wait_study(self, client, study_id):
         for _ in range(100):
@@ -107,6 +115,24 @@ class WorkbenchTest(unittest.TestCase):
                 self.assertEqual(study["result"]["paper_analyses"][0]["analysis"]["experiments"][0]["value"], "50")
                 self.assertEqual(study["result"]["report"]["conclusions"][0]["evidence"], [fragments[0]["id"]])
                 self.assertEqual(client.get(f"/api/papers/{paper_id}/pdf").headers["content-type"], "application/pdf")
+
+    def test_comparison_preserves_citations_from_both_approved_papers(self):
+        with tempfile.TemporaryDirectory() as folder:
+            app = create_app(Settings(Path(folder)), model=ComparisonModel())
+            with TestClient(app) as client:
+                paper_ids = []
+                references = []
+                for group in ("G1", "G2"):
+                    pdf = sample_pdf(f"{group} pH 7: Removal 50%")
+                    upload = client.post("/api/papers", files={"file": (f"{group}.pdf", pdf, "application/pdf")})
+                    paper_id = upload.json()["id"]
+                    paper_ids.append(paper_id)
+                    references.append(client.get(f"/api/papers/{paper_id}/evidence").json()[0]["id"])
+                response = client.post("/api/studies", json={"question": "Compare at pH 7", "paper_ids": paper_ids})
+                study = self.wait_study(client, response.json()["id"])
+                self.assertEqual(study["status"], "approved")
+                comparison = study["result"]["comparison"]["rows"][0]
+                self.assertEqual([claim["evidence"][0] for claim in comparison["findings"]], references)
 
     def test_metadata_only_and_invalid_upload(self):
         with tempfile.TemporaryDirectory() as folder:

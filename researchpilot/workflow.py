@@ -163,14 +163,14 @@ class StudyWorkflow:
         self.step("paper_analysis", f"Paper Analysis 正在逐篇提取：{paper.title[:75]}")
         payload = {"question": self.request.question, "paper": paper.model_dump(), "evidence": model_evidence(state["paper_evidence"]),
                    "feedback": as_dict(state["paper_audit"].issues)}
-        analysis = await self.model.ask("Paper Analysis", "提取能回答问题的原文信息。每条可由原文支持的方法或发现写入 claims 并引用证据。明确给出的数值写入 experiments，保留原始值与单位，按实验组区分，缺失信息不要推断。",
+        analysis = await self.model.ask("Paper Analysis", "提取能回答问题的原文信息。每条方法或发现都需引用能直接支持它的片段。实验条目需同时引用实验条件和结果的原文，保留原始值与单位，按实验组区分。保留论文对推测的限定语，缺失信息不要补写。",
                                         payload, Analysis)
         return {"paper_analysis": analysis}
 
     async def method(self, state: WorkState) -> dict:
         self.step("method_data", "Method & Data 正在回到原文核对实验组、数值与单位。")
         analysis, evidence = state["paper_analysis"], state["paper_evidence"]
-        audit = await self.model.ask("Method & Data", "逐项核对实验方法、组别、数值、单位和归属。报告找不到证据或行列对应错误。",
+        audit = await self.model.ask("Method & Data", "逐项核对实验方法、组别、数值、单位和归属。每个实验条目的引用必须同时覆盖列出的实验条件和结果。如果只有其他片段能支持，给出实际片段编号并退回补引。",
                                      {"question": self.request.question, "analysis": analysis.model_dump(), "evidence": model_evidence(evidence)}, Audit)
         return {"method_audit": reconcile(audit, analysis, evidence, "paper_analysis")}
 
@@ -233,14 +233,14 @@ class StudyWorkflow:
     async def synthesis(self, state: WorkState) -> dict:
         self.step("synthesis", "Synthesis 正在撰写综合研究报告。")
         payload = {**self.cross_payload(state), "comparison": state["comparison"].model_dump(), "gaps": state["gaps"].model_dump()}
-        report = await self.model.ask("Synthesis", "基于证据写综合报告，明确范围、结论与局限，避免过度推导。", payload, Report)
+        report = await self.model.ask("Synthesis", "基于证据写综合报告，明确范围、结论与局限。保留论文对可能机理的限定。索引片段中未检得的信息只说明本次未提取，不能断定全文未报告。", payload, Report)
         return {"report": report}
 
     async def final_review(self, state: WorkState) -> dict:
         self.step("final_review", "独立 Reviewer 正在审核综合报告、比较矩阵和研究不足。")
         evidence = state["cross_evidence"]
         report, comparison, gaps = state["report"], state["comparison"], state["gaps"]
-        audit = await self.model.ask("Reviewer（综合）", "逐项验收引用、条件、数值和推论。问题 target 填 comparison、research_gap 或 synthesis。",
+        audit = await self.model.ask("Reviewer（综合）", "逐项验收引用、条件、数值和推论。如果把可能机理写成已证实结论，或把片段中未检得的信息写成全文未报告，退回修正。问题 target 填 comparison、research_gap 或 synthesis。",
                                      {**self.cross_payload(state), "report": report.model_dump(),
                                       "comparison": comparison.model_dump(), "gaps": gaps.model_dump()}, Audit)
         audit = reconcile(audit, report, evidence, "synthesis")
