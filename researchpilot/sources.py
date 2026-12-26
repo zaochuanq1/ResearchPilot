@@ -115,8 +115,10 @@ class ToolRouter:
                 browser = await playwright.chromium.launch()
                 try:
                     page = await browser.new_page()
-                    await page.goto(str(httpx.URL("https://www.sciencedirect.com/search", params={"qs": query})),
-                                    wait_until="domcontentloaded", timeout=25_000)
+                    response = await page.goto(str(httpx.URL("https://www.sciencedirect.com/search", params={"qs": query})),
+                                               wait_until="domcontentloaded", timeout=25_000)
+                    if response is not None and not response.ok:
+                        raise ValueError(f"ScienceDirect 网页检索返回 HTTP {response.status}。可配置官方 API 或导入已有 PDF。")
                     links = page.locator("a.result-list-title-link[href*='/article/']")
                     await links.first.wait_for(timeout=8_000)
                     papers = []
