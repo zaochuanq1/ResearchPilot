@@ -3,7 +3,9 @@ param(
     [string]$LlamaServer,
     [string]$ModelPath,
     [int]$ModelPort = 8767,
-    [int]$ContextSize = 12288
+    [int]$ContextSize = 12288,
+    [string]$ModelDevice = 'none',
+    [int]$GpuLayers = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -38,7 +40,7 @@ try {
         $env:RESEARCHPILOT_API_KEY = [Guid]::NewGuid().ToString('N') + [Guid]::NewGuid().ToString('N')
         $modelArguments = @(
             '-m', ('"' + $weights + '"'), '--host', '127.0.0.1', '--port', $ModelPort,
-            '-c', $ContextSize, '-np', '1', '-ngl', '0', '--device', 'none',
+            '-c', $ContextSize, '-np', '1', '-ngl', $GpuLayers, '--device', $ModelDevice,
             '--alias', $env:RESEARCHPILOT_MODEL, '--api-key', $env:RESEARCHPILOT_API_KEY
         )
         $modelProcess = Start-Process -FilePath $server -ArgumentList $modelArguments -WindowStyle Hidden -PassThru

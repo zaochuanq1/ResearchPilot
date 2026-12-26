@@ -39,6 +39,8 @@ class ResearchModel:
                     content = result.json()["choices"][0]["message"]["content"].strip()
                 except httpx.HTTPStatusError as error:
                     raise ModelError(f"本次模型调用失败（HTTP {error.response.status_code}），请检查模型配置。") from error
+                except httpx.TimeoutException as error:
+                    raise ModelError(f"{role} 调用模型超时，请检查模型负载和服务配置后重试。") from error
                 except (httpx.RequestError, KeyError, IndexError, AttributeError, ValueError) as error:
                     raise ModelError("模型不可达或响应格式异常，请检查配置并重试。") from error
                 if content.startswith("```") and content.endswith("```"):

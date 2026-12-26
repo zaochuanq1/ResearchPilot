@@ -22,6 +22,8 @@ Copy-Item .env.example .env
 .\start.ps1 -LlamaServer 'C:\path\llama-server.exe' -ModelPath 'C:\path\model.gguf'
 ```
 
+启动脚本默认用 CPU。若 llama.cpp 支持显卡推理，可先运行 `llama-server.exe --list-devices`，再按设备名追加 `-ModelDevice Vulkan0 -GpuLayers 99`。
+
 ## 从现有 PDF 开始
 
 构建完成后，可导入已有 PDF，勾选论文，填入研究问题并开始。证据按钮对应可打开的原始 PDF 页码。没有可提取文字的扫描件会提示先 OCR。
