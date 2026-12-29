@@ -1,64 +1,64 @@
-param(
-    [switch]$Setup,
-    [string]$LlamaServer,
-    [string]$ModelPath,
-    [int]$ModelPort = 8767,
-    [int]$ContextSize = 12288,
-    [string]$ModelDevice = 'none',
-    [int]$GpuLayers = 0
-)
+param([switch]$Setup,[switch]$Stop,[switch]$Status,[switch]$Background,[int]$Port=8766)
 
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference='Stop'
 Set-Location -LiteralPath $PSScriptRoot
-
-if ($Setup) {
-    python -m venv .venv
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    & '.\.venv\Scripts\python.exe' -m pip install -r requirements.txt
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    pnpm --dir frontend install --frozen-lockfile
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    pnpm --dir frontend build
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-}
-
-if (-not (Test-Path -LiteralPath '.venv\Scripts\python.exe')) {
-    throw 'Run .\start.ps1 -Setup first.'
-}
-
-if ([bool]$LlamaServer -ne [bool]$ModelPath) {
-    throw 'Specify both -LlamaServer and -ModelPath to start a local model.'
-}
-
-$modelProcess = $null
-try {
-    if ($LlamaServer) {
-        $server = (Resolve-Path -LiteralPath $LlamaServer).Path
-        $weights = (Resolve-Path -LiteralPath $ModelPath).Path
-        $env:RESEARCHPILOT_MODEL_URL = "http://127.0.0.1:$ModelPort/v1"
-        $env:RESEARCHPILOT_MODEL = 'researchpilot-local'
-        $env:RESEARCHPILOT_API_KEY = [Guid]::NewGuid().ToString('N') + [Guid]::NewGuid().ToString('N')
-        $modelArguments = @(
-            '-m', ('"' + $weights + '"'), '--host', '127.0.0.1', '--port', $ModelPort,
-            '-c', $ContextSize, '-np', '1', '-ngl', $GpuLayers, '--device', $ModelDevice,
-            '--alias', $env:RESEARCHPILOT_MODEL, '--api-key', $env:RESEARCHPILOT_API_KEY
-        )
-        $modelProcess = Start-Process -FilePath $server -ArgumentList $modelArguments -WindowStyle Hidden -PassThru
-        $ready = $false
-        for ($attempt = 0; $attempt -lt 100; $attempt++) {
-            if ($modelProcess.HasExited) { throw 'The local model server exited before becoming ready.' }
-            try {
-                $headers = @{ Authorization = 'Bearer ' + $env:RESEARCHPILOT_API_KEY }
-                $response = Invoke-RestMethod -Uri "http://127.0.0.1:$ModelPort/v1/models" -Headers $headers -TimeoutSec 2
-                if ($response.data.id -contains $env:RESEARCHPILOT_MODEL) { $ready = $true; break }
-            } catch {
-                Start-Sleep -Milliseconds 500
-            }
-        }
-        if (-not $ready) { throw 'The local model server did not become ready in time.' }
+$appPython=Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
+$appUrl="http://127.0.0.1:$Port"
+function Read-Instance { Invoke-RestMethod -Uri "$appUrl/api/instance" -TimeoutSec 2 }
+function Assert-OwnInstance($instance) {
+    if ($instance.project -ne 'ResearchPilot' -or -not [string]::Equals([IO.Path]::GetFullPath($instance.root),[IO.Path]::GetFullPath($PSScriptRoot),[StringComparison]::OrdinalIgnoreCase)) {
+        throw "Port $Port belongs to another application or project. Nothing was stopped."
     }
-    & '.\.venv\Scripts\python.exe' -m researchpilot
-    exit $LASTEXITCODE
-} finally {
-    if ($modelProcess -and -not $modelProcess.HasExited) { Stop-Process -Id $modelProcess.Id }
 }
+$socket=New-Object Net.Sockets.TcpClient
+try { $socket.Connect('127.0.0.1',$Port); $portUsed=$true } catch { $portUsed=$false } finally { $socket.Dispose() }
+if ($portUsed) {
+    try { $instance=Read-Instance; Assert-OwnInstance $instance } catch { throw "Port $Port is occupied; cannot verify this ResearchPilot instance. Do not start or stop an unrelated process. $($_.Exception.Message)" }
+    if ($Stop) {
+        $body=@{instance_id=$instance.instance_id;cancel_running=$true}|ConvertTo-Json
+        $response=Invoke-RestMethod -Uri "$appUrl/api/runtime/stop" -Method Post -ContentType 'application/json' -Body $body -TimeoutSec 45
+        Write-Host "ResearchPilot is stopping; checkpoints preserved. Cancelled tasks: $($response.cancelled_tasks). Chrome and Docker stay open."
+        return
+    }
+    $health=Invoke-RestMethod -Uri "$appUrl/api/health" -TimeoutSec 5
+    Write-Host "ResearchPilot already running: $appUrl (PID $($instance.pid)). Text model configured: $($health.model_configured)."
+    if ($Status) { $health | Select-Object status,model_configured,model_name,embedding_configured,elsevier_key_configured }
+    return
+}
+if ($Stop -or $Status) { Write-Host "ResearchPilot is not running on port $Port."; return }
+if ($Setup) {
+    if (-not (Test-Path -LiteralPath $appPython)) { python -m venv .venv; if($LASTEXITCODE){throw 'Virtual environment setup failed.'} }
+    & $appPython -m pip install -r requirements.txt
+    if($LASTEXITCODE){throw 'Dependency installation failed.'}
+    pnpm --dir frontend install --frozen-lockfile
+    if($LASTEXITCODE){throw 'Frontend dependency installation failed.'}
+    pnpm --dir frontend build
+    if($LASTEXITCODE){throw 'Frontend build failed.'}
+}
+if (-not (Test-Path -LiteralPath $appPython)) { throw 'Application Python environment is missing. Install dependencies explicitly; normal startup does not install anything.' }
+if (-not (Test-Path -LiteralPath 'frontend\dist\index.html')) { throw 'Frontend build is missing. Build frontend before startup.' }
+& $appPython -c 'import fastapi,uvicorn,httpx,pymupdf,langgraph'
+if($LASTEXITCODE){throw 'Required application dependency is missing.'}
+$appData=if($env:RESEARCHPILOT_DATA){$env:RESEARCHPILOT_DATA}else{'data'}
+if(Test-Path -LiteralPath (Join-Path $appData 'researchpilot.sqlite')) {
+    & $appPython -c "import sqlite3,os; from pathlib import Path; p=Path(os.getenv('RESEARCHPILOT_DATA','data'))/'researchpilot.sqlite'; c=sqlite3.connect(p.resolve().as_uri()+'?mode=ro',uri=True); result=c.execute('PRAGMA quick_check').fetchone()[0]; print('Database:',result); raise SystemExit(0 if result=='ok' else 1)"
+    if($LASTEXITCODE){throw 'Database check failed. Existing data was not changed.'}
+}
+$previousPort=$env:RESEARCHPILOT_PORT
+try {
+    $env:RESEARCHPILOT_PORT=[string]$Port
+    if ($Background) {
+        New-Item -ItemType Directory -Force -Path 'data' | Out-Null
+        $process=Start-Process -FilePath $appPython -ArgumentList '-m','researchpilot' -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -RedirectStandardOutput (Join-Path $PSScriptRoot "data/app-$Port.stdout.log") -RedirectStandardError (Join-Path $PSScriptRoot "data/app-$Port.stderr.log") -PassThru
+        $ready=$false
+        for($attempt=0;$attempt -lt 20;$attempt++) {
+            try { $instance=Read-Instance; Assert-OwnInstance $instance; $ready=$true; break } catch { if($process.HasExited){break}; Start-Sleep -Milliseconds 250 }
+        }
+        if(-not $ready){throw 'Startup did not become ready. See data/app-PORT.stderr.log; do not repeatedly launch copies.'}
+        Write-Host "ResearchPilot ready: $appUrl. Stop with .\stop.ps1 -Port $Port. Optional parsers and Docker containers are not started automatically."
+    } else {
+        Write-Host "Open $appUrl. Ctrl+C saves interruption state and stops this app; Chrome and Docker are not closed."
+        & $appPython -m researchpilot
+        if($LASTEXITCODE){throw 'Application stopped with an error; check the console output.'}
+    }
+} finally { $env:RESEARCHPILOT_PORT=$previousPort }

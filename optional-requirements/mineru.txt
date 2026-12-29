@@ -1,0 +1,2 @@
+# Verified installed release; do not reinstall an already working environment.
+mineru==4.5.6
